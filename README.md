@@ -1,6 +1,23 @@
 # WebhookX Backend
 
+### 👨‍💻 Developed By
+
+**Udit U Gunagi**
+
 A scalable webhook delivery engine built with FastAPI, PostgreSQL, Redis, and Celery that supports asynchronous webhook delivery, retry mechanisms, dead letter queues, logging, and real-time monitoring.
+
+---
+
+## 🔗 Links
+
+### 🌐 Live Demo
+https://webhookx-frontend-production.up.railway.app/
+
+### 💻 Frontend Repository
+https://github.com/code-udit/webhookx-frontend.git
+
+### ⚙️ Backend Repository
+https://github.com/code-udit/webhookx-backend.git
 
 ---
 
@@ -207,7 +224,7 @@ REDIS_URL=redis://localhost:6379/0
 ### 1. Clone Repository
 
 ```bash
-git clone https://github.com/yourusername/webhookx-backend.git
+git clone https://github.com/code-udit/webhookx-backend.git
 cd webhookx-backend
 ```
 
@@ -337,6 +354,14 @@ Services:
 * Kubernetes Deployment
 * Prometheus Metrics
 * Grafana Dashboard
+
+---
+
+## 👨‍💻 Author
+
+Developed by **Udit U Gunagi**
+
+
 
 
 
