@@ -21,6 +21,7 @@ def get_db():
 @router.post("/create")
 def create_webhook(
     url: str,
+    event_type: str = "default",
     db: Session = Depends(get_db),
     current_user: str = Depends(get_current_user)
 ):
@@ -34,7 +35,7 @@ def create_webhook(
     webhook = Webhook(
         user_id=user.id,
         target_url=url,
-        event_type="default",
+        event_type=event_type,
         secret_key=secret
     )
 
@@ -44,6 +45,7 @@ def create_webhook(
 
     return {
         "message": "Webhook created",
+        "event_type": event_type,
         "secret_key": secret
     }
 
@@ -101,7 +103,7 @@ def delete_webhook(
     return {"message": "Webhook deleted"}
 
 
-# 🔥 DLQ — Get dead deliveries
+# DLQ — Get dead deliveries
 @router.get("/dlq")
 def get_dead_deliveries(
     db: Session = Depends(get_db),
@@ -129,7 +131,7 @@ def get_dead_deliveries(
     return result
 
 
-# 🔁 Retry dead delivery
+# Retry dead delivery
 @router.post("/retry/{delivery_id}")
 def retry_dead_delivery(
     delivery_id: int,
@@ -141,7 +143,13 @@ def retry_dead_delivery(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    delivery = db.query(Delivery).filter(Delivery.id == delivery_id).first()
+    # only the owner of the webhook can retry its delivery
+    delivery = db.query(Delivery).join(
+        Webhook, Delivery.webhook_id == Webhook.id
+    ).filter(
+        Delivery.id == delivery_id,
+        Webhook.user_id == user.id
+    ).first()
 
     if not delivery or delivery.status != "dead":
         raise HTTPException(status_code=400, detail="Invalid delivery")
@@ -154,21 +162,9 @@ def retry_dead_delivery(
 
     # reset
     delivery.status = "pending"
-    delivery.attempt_count = 0
     db.commit()
 
     # async retry
-    send_webhook.delay(webhook.target_url, event.payload, delivery.id)
+    send_webhook.delay(delivery.id)
 
     return {"message": "Retry triggered"}
-
-
-
-@router.get("/test-task")
-def test_task():
-    send_webhook.delay(
-        url="https://webhook.site/test",
-        payload={"msg": "hello"},
-        delivery_id=1
-    )
-    return {"message": "triggered"}
