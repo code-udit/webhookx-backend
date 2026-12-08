@@ -2,69 +2,82 @@ from celery_app import celery
 import requests
 import time
 from database import SessionLocal
-from models import Delivery, DeliveryLog
-from datetime import datetime
+from models import Delivery, DeliveryLog, Webhook, Event
+from datetime import datetime, timedelta
+
+# wait time before each retry: 30s, 2min, 10min, 30min
+RETRY_DELAYS = [30, 120, 600, 1800]
 
 
-@celery.task(bind=True, max_retries=5)
-def send_webhook(self, url, payload, delivery_id):
+@celery.task(bind=True, max_retries=4)
+def send_webhook(self, delivery_id):
     db = SessionLocal()
 
     try:
+        delivery = db.query(Delivery).filter(Delivery.id == delivery_id).first()
+
+        if not delivery:
+            print("Delivery not found:", delivery_id)
+            return
+
+        webhook = db.query(Webhook).filter(Webhook.id == delivery.webhook_id).first()
+        event = db.query(Event).filter(Event.id == delivery.event_id).first()
+
+        if not webhook or not event or not webhook.is_active:
+            delivery.status = "cancelled"
+            db.commit()
+            return
+
+        status_code = 0
+        body = ""
+        ok = False
         start = time.time()
 
-        response = requests.post(url, json=payload, timeout=5)
+        try:
+            response = requests.post(webhook.target_url, json=event.payload, timeout=5)
+            status_code = response.status_code
+            body = response.text[:200]
+            ok = 200 <= status_code < 300
+        except Exception as e:
+            body = str(e)[:200]
 
         latency = int((time.time() - start) * 1000)
 
-        delivery = db.query(Delivery).filter(Delivery.id == delivery_id).first()
+        delivery.attempt_count += 1
 
-        if delivery:
-            delivery.attempt_count += 1
+        log = DeliveryLog(
+            delivery_id=delivery.id,
+            attempt_number=delivery.attempt_count,
+            response_code=status_code,
+            response_body=body,
+            latency_ms=latency
+        )
+        db.add(log)
+
+        # success
+        if ok:
             delivery.status = "success"
             delivery.delivered_at = datetime.utcnow()
-
-            log = DeliveryLog(
-                delivery_id=delivery_id,
-                attempt_number=delivery.attempt_count,
-                response_code=response.status_code,
-                response_body=response.text[:200],
-                latency_ms=latency
-            )
-
-            db.add(log)
+            delivery.next_retry_at = None
             db.commit()
-
-        print("Sent:", url)
-        print("Status:", response.status_code)
-
-    except Exception as e:
-        delivery = db.query(Delivery).filter(Delivery.id == delivery_id).first()
-
-        if delivery:
-            delivery.attempt_count += 1
-
-            log = DeliveryLog(
-                delivery_id=delivery_id,
-                attempt_number=delivery.attempt_count,
-                response_code=0,
-                response_body=str(e),
-                latency_ms=0
-            )
-
-            db.add(log)
-
-            if self.request.retries >= self.max_retries:
-                delivery.status = "dead"
-
-            db.commit()
-
-        if self.request.retries >= self.max_retries:
-            print("Moved to DLQ:", url)
-            db.close()
+            print("Sent:", webhook.target_url, status_code)
             return
 
-        raise self.retry(exc=e, countdown=10)
+        # failed and no retries left
+        if self.request.retries >= self.max_retries:
+            delivery.status = "dead"
+            delivery.next_retry_at = None
+            db.commit()
+            print("Moved to DLQ:", webhook.target_url)
+            return
+
+        # failed, retry later
+        delay = RETRY_DELAYS[self.request.retries]
+        delivery.status = "retrying"
+        delivery.next_retry_at = datetime.utcnow() + timedelta(seconds=delay)
+        db.commit()
+
+        raise self.retry(countdown=delay)
 
     finally:
         db.close()
