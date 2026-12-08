@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database import SessionLocal
-from models import Event, Webhook, Delivery
+from models import Event, Webhook, Delivery, User
+from routers.auth import get_current_user
 from tasks import send_webhook
 from pydantic import BaseModel
 
@@ -22,7 +23,15 @@ def get_db():
 
 
 @router.post("/create")
-def create_event(data: EventRequest, db: Session = Depends(get_db)):
+def create_event(
+    data: EventRequest,
+    db: Session = Depends(get_db),
+    current_user: str = Depends(get_current_user)   # events now need a login token
+):
+    user = db.query(User).filter(User.email == current_user).first()
+
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
 
     # 1. Save event
     event = Event(
@@ -33,12 +42,16 @@ def create_event(data: EventRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(event)
 
-    # 2. Find matching webhooks
+    # 2. Find matching webhooks: only THIS user's, active ones, same event type
     webhooks = db.query(Webhook).filter(
-        Webhook.event_type == data.event_type
+        Webhook.user_id == user.id,
+        Webhook.event_type == data.event_type,
+        Webhook.is_active.is_(True)
     ).all()
 
-    # 3. Create delivery jobs + trigger async webhook
+    # 3. Create delivery jobs
+    deliveries = []
+
     for webhook in webhooks:
         delivery = Delivery(
             webhook_id=webhook.id,
@@ -46,11 +59,14 @@ def create_event(data: EventRequest, db: Session = Depends(get_db)):
             status="pending"
         )
         db.add(delivery)
+        deliveries.append(delivery)
 
-        db.flush()
-        send_webhook.delay(webhook.target_url, data.payload, delivery.id)
-
+    # commit first, so the worker can find these rows
     db.commit()
+
+    # 4. Send jobs to celery
+    for delivery in deliveries:
+        send_webhook.delay(delivery.id)
 
     return {
         "message": "Event processed",
