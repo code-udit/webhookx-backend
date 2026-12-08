@@ -4,17 +4,11 @@
 
 **Udit U Gunagi**
 
-A scalable webhook delivery engine built with FastAPI, PostgreSQL, Redis, and Celery that supports asynchronous webhook delivery, retry mechanisms, dead letter queues, logging, and real-time monitoring.
+A scalable webhook delivery engine built with FastAPI, PostgreSQL, Redis, and Celery that supports asynchronous webhook delivery, retry mechanisms, dead letter queues, logging, and delivery analytics.
 
 ---
 
 ## 🔗 Links
-
-### 🌐 Live Demo
-https://webhookx-frontend-production.up.railway.app/
-
-### 💻 Frontend Repository
-https://github.com/code-udit/webhookx-frontend.git
 
 ### ⚙️ Backend Repository
 https://github.com/code-udit/webhookx-backend.git
@@ -44,7 +38,6 @@ The system is designed for reliability, scalability, and production-grade webhoo
 - SQLAlchemy
 - Redis
 - Celery
-- Docker
 - JWT Authentication
 - Python 3.11
 
@@ -81,8 +74,7 @@ webhookx-backend/
 ├── models.py
 ├── tasks.py
 ├── main.py
-├── requirements.txt
-└── docker-compose.yml
+└── requirements.txt
 ```
 
 ---
@@ -99,17 +91,17 @@ webhookx-backend/
 
 ### 🔗 Webhook Management
 
-* Create Webhooks
+* Create Webhooks (per event type)
 * Delete Webhooks
 * List User Webhooks
 * Secret Key Generation
 
 ### ⚡ Event Processing
 
-* Event Ingestion API
+* Event Ingestion API (JWT protected)
 * Event Storage
 * Async Delivery Queue
-* Multi-Webhook Dispatching
+* Multi-Webhook Dispatching (only the user's own active webhooks)
 
 ### 🚚 Delivery Engine
 
@@ -129,6 +121,8 @@ Exponential Backoff Retry Strategy:
 | 3       | 10 Minutes        |
 | 4       | 30 Minutes        |
 | 5       | Dead Letter Queue |
+
+A delivery is tried 5 times in total. Only `2xx` responses count as success; `4xx`/`5xx` responses and network errors are retried.
 
 ### ☠️ Dead Letter Queue
 
@@ -207,7 +201,7 @@ Exponential Backoff Retry Strategy:
 
 ## ⚙️ Environment Variables
 
-Create a `.env` file.
+Set these environment variables (the app reads them from the environment).
 
 ```env
 DATABASE_URL=postgresql://postgres:password@localhost:5432/webhookx
@@ -280,62 +274,49 @@ celery -A tasks worker --loglevel=info
 
 ---
 
-## 🐳 Docker Setup
-
-### Run Full System
-
-```bash
-docker-compose up --build
-```
-
-Services:
-
-* FastAPI
-* PostgreSQL
-* Redis
-* Celery Worker
-
----
-
 ## 📡 API Endpoints
+
+All endpoints except `/auth/register` and `/auth/login` need a JWT: `Authorization: Bearer <token>`
 
 ### Authentication
 
-| Method | Endpoint  |
-| ------ | --------- |
-| POST   | /register |
-| POST   | /login    |
+| Method | Endpoint       | Description                  |
+| ------ | -------------- | ---------------------------- |
+| POST   | /auth/register | Create a user                |
+| POST   | /auth/login    | Get a JWT access token       |
+| GET    | /auth/me       | Current user                 |
 
 ### Webhooks
 
-| Method | Endpoint       |
-| ------ | -------------- |
-| POST   | /webhooks      |
-| GET    | /webhooks      |
-| DELETE | /webhooks/{id} |
+| Method | Endpoint                                      | Description                                   |
+| ------ | --------------------------------------------- | --------------------------------------------- |
+| POST   | /webhook/create?url=...&event_type=default    | Create a webhook (`event_type` is optional)   |
+| GET    | /webhook/list                                 | List my webhooks                              |
+| DELETE | /webhook/delete/{webhook_id}                  | Delete a webhook and its deliveries           |
+| GET    | /webhook/dlq                                  | Dead letter queue (deliveries that gave up)   |
+| POST   | /webhook/retry/{delivery_id}                  | Manually retry a dead delivery                |
 
 ### Events
 
-| Method | Endpoint |
-| ------ | -------- |
-| POST   | /events  |
+| Method | Endpoint      | Description                                                        |
+| ------ | ------------- | ------------------------------------------------------------------ |
+| POST   | /event/create | Send an event: `{"event_type": "...", "payload": {...}}`           |
 
 ### Deliveries
 
-| Method | Endpoint               |
-| ------ | ---------------------- |
-| GET    | /deliveries            |
-| GET    | /deliveries/logs       |
-| GET    | /deliveries/dlq        |
-| POST   | /deliveries/retry/{id} |
+| Method | Endpoint          | Description                                                   |
+| ------ | ----------------- | ------------------------------------------------------------- |
+| GET    | /deliveries/      | All deliveries with status, attempts and next retry time      |
+| GET    | /deliveries/logs  | Every attempt: response code, body, latency, time             |
+| GET    | /deliveries/stats | Success rate, failed count, average latency, counts by status |
 
 ---
 
 ## 🔄 Delivery Workflow
 
 1. User registers webhook
-2. Event is received
-3. Delivery job created
+2. Authenticated event is received and matched to the user's active webhooks with the same event type
+3. One delivery job is created per matching webhook
 4. Celery worker processes job
 5. Webhook POST request sent
 6. Response logged
@@ -344,26 +325,6 @@ Services:
 
 ---
 
-## 📈 Future Improvements
-
-* Rate Limiting
-* WebSocket Monitoring
-* API Key Authentication
-* Event Replay
-* Batch Deliveries
-* Kubernetes Deployment
-* Prometheus Metrics
-* Grafana Dashboard
-
----
-
 ## 👨‍💻 Author
 
 Developed by **Udit U Gunagi**
-
-
-
-
-
-
-
